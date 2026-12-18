@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Send a Chat</title>
+</head>
+<body>
+  <button class="letter-btn" data-letter="a" type="button">a</button>
+  <button class="letter-btn" data-letter="b" type="button">b</button>
+  <button class="letter-btn" data-letter="c" type="button">c</button>
+
+  <p id="status">Ready</p>
+
+  <script>
+    const DEFAULT_ENDPOINT = "https://ruru.shares.zrok.io/send";
+    const CLIENT_SLOWMODE_SEC = 5;
+
+    const params = new URLSearchParams(window.location.search);
+    const ENDPOINT = (params.get("api") || DEFAULT_ENDPOINT).trim();
+
+    const buttons = Array.from(document.querySelectorAll(".letter-btn"));
+    const statusEl = document.getElementById("status");
+    let sending = false;
+    let cooldownTimer = null;
+    let cooldownUntil = 0;
+
+    function startCooldown(seconds, prefixText) {
+      clearInterval(cooldownTimer);
+      cooldownUntil = Date.now() + seconds * 1000;
+      buttons.forEach((b) => (b.disabled = true));
+
+      const tick = () => {
+        const left = Math.ceil((cooldownUntil - Date.now()) / 1000);
+        if (left <= 0) {
+          clearInterval(cooldownTimer);
+          cooldownTimer = null;
+          buttons.forEach((b) => (b.disabled = false));
+          statusEl.textContent = "Ready";
+          return;
+        }
+        statusEl.textContent = `${prefixText} (slowmode: ${left}s)`;
+      };
+
+      tick();
+      cooldownTimer = setInterval(tick, 250);
+    }
+
+    async function sendLetter(letter) {
+      if (sending || Date.now() < cooldownUntil) return;
+      sending = true;
+      buttons.forEach((b) => (b.disabled = true));
+      statusEl.textContent = `Sending "${letter}"...`;
+
+      try {
+        const res = await fetch(ENDPOINT, {
+          method: "POST",
+          headers: {
+            "Content-Type": "text/plain",
+            "skip_zrok_interstitial": "true",
+          },
+          body: letter,
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 429) {
+          const waitSec = Number(data.retryAfter) || CLIENT_SLOWMODE_SEC;
+          startCooldown(waitSec, "Slowmode active");
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        const waitSec = Number(data.slowmodeSeconds) || CLIENT_SLOWMODE_SEC;
+        startCooldown(waitSec, `Sent "${letter}"`);
+      } catch (err) {
+        statusEl.textContent = `Failed: ${err.message}`;
+        buttons.forEach((b) => (b.disabled = false));
+      } finally {
+        sending = false;
+      }
+    }
+
+    buttons.forEach((btn) => {
+      btn.addEventListener("click", () => sendLetter(btn.dataset.letter));
+    });
+  </script>
+</body>
+</html>
